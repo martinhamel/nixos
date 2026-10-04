@@ -16,6 +16,10 @@ imports = [
 boot.loader.systemd-boot.enable = true;
 boot.loader.efi.canTouchEfiVariables = true;
 
+# Correctif gel de l'écran interne (eDP-1) après veille : bug PSR de l'amdgpu.
+# 0x10 désactive Panel Self Refresh / PSR-SU (cf. ArchWiki AMDGPU + amd_shared.h).
+boot.kernelParams = [ "amdgpu.dcdebugmask=0x10" ];
+
 hardware.enableAllFirmware = true;
 
 # ==========================================================================
@@ -78,18 +82,23 @@ services.xserver.xkb = {
 console.keyMap = "cf";
 
 # ==========================================================================
-#  Affichage & session graphique (niri + noctalia + greetd)
+#  Affichage & session graphique (niri + dms + greetd)
   # ==========================================================================
   programs.niri = {
     enable = true;
     useNautilus = true; # Gestion de fichiers intégré
   };
 
-  programs.noctalia = {
+  programs.dms-shell = {
     enable = true;
+    systemd.enable = true;
   };
 
-  services.displayManager.noctalia-greeter.enable = true;
+  services.displayManager.dms-greeter = {
+    enable = true;
+    compositor.name = "niri";
+  };
+
   # Désactive le lecteur d'empreintes uniquement pour l'écran de connexion
   security.pam.services.greetd.allowNullPassword = true;
   security.pam.services.greetd.fprintAuth = false;
@@ -103,7 +112,7 @@ console.keyMap = "cf";
     enableDemoAgent = true;
     geoProviderUrl = "https://beacondb.net/v1/geolocate";
     appConfig = {
-      "noctalia" = {
+      "dms" = {
         isAllowed = true;
         isSystem = false;
       };
@@ -212,7 +221,7 @@ console.keyMap = "cf";
   # ==========================================================================
   environment.systemPackages = with pkgs; [
     # --- Bureautique ---
-    collabora-desktop
+    libreoffice
     pandoc
     gnome-calculator
     papers
@@ -258,12 +267,10 @@ console.keyMap = "cf";
     adwaita-icon-theme
     fuzzel
     swaylock
-    noctalia
     nautilus
     xwayland-satellite
     fastfetch
     fetch
-    smile
     btop
     jujutsu
     bemoji
