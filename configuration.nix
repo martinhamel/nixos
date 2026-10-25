@@ -16,9 +16,11 @@ imports = [
 boot.loader.systemd-boot.enable = true;
 boot.loader.efi.canTouchEfiVariables = true;
 
-# Correctif gel de l'écran interne (eDP-1) après veille : bug PSR de l'amdgpu.
-# 0x10 désactive Panel Self Refresh / PSR-SU (cf. ArchWiki AMDGPU + amd_shared.h).
-boot.kernelParams = [ "amdgpu.dcdebugmask=0x10" ];
+# Correctif gel de l'écran interne (eDP-1) après veille sur Framework 13 (Ryzen AI 300 / Strix Point).
+# Bug de négociation PSR / panel replay de l'amdgpu (dmcub => flip_done timed out).
+# 0x410 = dc_disable_psr (0x10) + dc_disable_replay (0x400). Valeur recommandée par Framework :
+# https://knowledgebase.frame.work/en_us/psr-display-flicker-workaround-for-linux-sjtkb7vml
+boot.kernelParams = [ "amdgpu.dcdebugmask=0x410" ];
 
 hardware.enableAllFirmware = true;
 
@@ -93,6 +95,9 @@ console.keyMap = "cf";
     enable = true;
     systemd.enable = true;
   };
+
+  # danksearch avec dms
+  programs.dsearch.enable = true;
 
   services.displayManager.dms-greeter = {
     enable = true;
@@ -249,8 +254,19 @@ console.keyMap = "cf";
     media-downloader
     eog
 
+    (tribler.overrideAttrs (old: {
+      buildInputs = builtins.filter (i: !(lib.hasInfix "libappindicator" (lib.getName i))) old.buildInputs
+        ++ [ gtk3 libayatana-appindicator ];
+
+      preFixup = ''
+        gappsWrapperArgs+=(
+          --prefix GI_TYPELIB_PATH : "${lib.concatStringsSep ":" (map (pkg: "${lib.getOutput "out" pkg}/lib/girepository-1.0") [ libayatana-appindicator gtk3 glib gobject-introspection pango harfbuzz gdk-pixbuf at-spi2-core ])}"
+          --prefix LD_LIBRARY_PATH : "${lib.getOutput "out" libayatana-appindicator}/lib"
+        )
+      '';
+    }))
+
     # --- Sécurité & mots de passe ---
-    bitwarden-desktop
     authenticator
 
     # --- Outils système ---
@@ -278,6 +294,7 @@ console.keyMap = "cf";
     alacritty
     fuzzel
     waybar
+    android-tools
 
     # --- Développement : base ---
     gcc           # Requis par Tree-sitter pour compiler les parseurs
@@ -331,15 +348,6 @@ console.keyMap = "cf";
   services.languagetool = {
     enable = true;
     allowOrigin = "*";
-  };
-
-  services.searx = {
-    enable = true;
-    settings.server = {
-      port = 8080;
-      bind_address = "0.0.0.0";
-      secret_key = "1234";
-    };
   };
 
   virtualisation.podman = {
