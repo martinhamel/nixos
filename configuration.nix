@@ -76,30 +76,110 @@ services.gvfs.enable = true;
 
 # Clavier X11
 services.xserver.xkb = {
-  layout = "ca";
-  variant = "";
+  layout = "us";
+  variant = "altgr-intl";
 };
 
 # Clavier console
-console.keyMap = "cf";
+console.keyMap = "us";
+
+# AltGr en touche "one-shot" : un appui bref arme le niveau 3 pour la
+# frappe suivante seulement (é = AltGr puis e, sans maintenir AltGr).
+# Un appui maintenu continue de fonctionner comme un AltGr normal.
+# `altgr` est la couche interne de keyd, associée au modificateur AltGr.
+#
+# Les appuis successifs sur AltGr choisissent un accent mort :
+#   1 appui  : aigu          (é, á, … = AltGr puis voyelle)
+#   2 appuis : grave         (è = AltGr AltGr puis e)
+#   3 appuis : circonflexe   (ê = AltGr ×3 puis e)
+#   4 appuis : tréma         (ë = AltGr ×4 puis e)
+# Un 5e appui reboucle sur l'aigu.
+#
+# L'accent n'est émis qu'au moment de la lettre : c'est ce qui permet
+# d'attendre le bon nombre d'appuis. Les accords `G-...` visent les
+# touches mortes du niveau 3 de us(altgr-intl) :
+#   G-grave = dead_grave, G-6 = dead_circumflex,
+#   G-S-apostrophe = dead_diaeresis.
+# (En disposition fr-ca — 2e groupe — ces accords ne tombent pas sur les
+# mêmes touches mortes ; les accents par appuis y sont donc sans effet.)
+services.keyd = let
+  accents = {
+    grave = {
+      mort = "G-grave";
+      lettres = [ "a" "e" "i" "o" "u" ];
+    };
+    circonflexe = {
+      mort = "G-6";
+      lettres = [ "a" "e" "i" "o" "u" ];
+    };
+    trema = {
+      mort = "G-S-apostrophe";
+      lettres = [ "a" "e" "i" "o" "u" "y" ];
+    };
+  };
+
+  # Une couche par accent, plus une variante « +shift » pour les
+  # majuscules. `suivant` est la couche atteinte à l'appui suivant.
+  couche = nom: suivant: let
+    a = accents.${nom};
+    minuscules = lib.genAttrs a.lettres (l: "macro(${a.mort} ${l})");
+    majuscules = lib.genAttrs a.lettres (l: "macro(${a.mort} S-${l})");
+  in {
+    "accent_${nom}" = minuscules // {
+      altgr = "swap(${suivant})";
+      space = "macro(${a.mort} space)";
+    };
+    "accent_${nom}+shift" = majuscules // {
+      space = "macro(${a.mort} space)";
+    };
+  };
+in {
+  enable = true;
+  keyboards.default = {
+    ids = [ "*" ];
+    settings =
+      {
+        main.rightalt = "oneshot(altgr)";
+        altgr.altgr = "swap(accent_grave)";
+      }
+      // couche "grave" "accent_circonflexe"
+      // couche "circonflexe" "accent_trema"
+      // couche "trema" "altgr";
+  };
+};
 
 # ==========================================================================
 #  Affichage & session graphique (niri + dms + greetd)
   # ==========================================================================
   programs.niri = {
     enable = true;
-    useNautilus = true; # Gestion de fichiers intégré
+    useNautilus = false;
   };
 
-  programs.dms-shell = {
+  programs.dux-shell = {
+    enable = true;
+    systemd.enable = true;
+  };
+
+  programs.dux-calendar = {
     enable = true;
     systemd.enable = true;
   };
 
   # danksearch avec dms
-  programs.dsearch.enable = true;
+  programs.dux-search.enable = true;
 
-  services.displayManager.dms-greeter = {
+  # Gestionnaire de fichiers Dux Files + boîte de dialogue portail
+  programs.dux-files = {
+    enable = true;
+    systemd.enable = true;
+    portal.enable = true;
+  };
+
+  xdg.mime.defaultApplications."inode/directory" = [ "dev.duxlabs.files.desktop" ];
+  xdg.portal.config.niri."org.freedesktop.impl.portal.FileChooser" = lib.mkForce [ "dfiles" "gtk" ];
+
+  services.displayManager.dux-greeter = {
     enable = true;
     compositor.name = "niri";
   };
@@ -109,20 +189,6 @@ console.keyMap = "cf";
   security.pam.services.greetd.fprintAuth = false;
   security.pam.services.login.fprintAuth = false;
 
-
-  # Service de géolocalisation
-  services.geoclue2 = {
-    enable = true;
-    # Permet aux applications non-desktop d'accéder à la position
-    enableDemoAgent = true;
-    geoProviderUrl = "https://beacondb.net/v1/geolocate";
-    appConfig = {
-      "dms" = {
-        isAllowed = true;
-        isSystem = false;
-      };
-    };
-  };
 
   # ==========================================================================
   #  Son (PipeWire)
@@ -226,51 +292,22 @@ console.keyMap = "cf";
   # ==========================================================================
   environment.systemPackages = with pkgs; [
     # --- Bureautique ---
-    libreoffice
     pandoc
-    gnome-calculator
     papers
     eog
 
     # --- Navigation & Communication ---
     thunderbird
-    (pkgs.symlinkJoin {
-      name = "signal-desktop";
-      paths = [ pkgs.signal-desktop ];
-      nativeBuildInputs = [ pkgs.makeWrapper ];
-      postBuild = ''
-        wrapProgram $out/bin/signal-desktop \
-          --add-flags '--password-store="gnome-libsecret"'
-      '';
-    })
     proton-vpn
-    gimp-with-plugins
-    gimpPlugins.resynthesizer
 
     # --- Multimédia ---
-    vlc
     ffmpeg
     frame
-    media-downloader
     eog
-
-    (tribler.overrideAttrs (old: {
-      buildInputs = builtins.filter (i: !(lib.hasInfix "libappindicator" (lib.getName i))) old.buildInputs
-        ++ [ gtk3 libayatana-appindicator ];
-
-      preFixup = ''
-        gappsWrapperArgs+=(
-          --prefix GI_TYPELIB_PATH : "${lib.concatStringsSep ":" (map (pkg: "${lib.getOutput "out" pkg}/lib/girepository-1.0") [ libayatana-appindicator gtk3 glib gobject-introspection pango harfbuzz gdk-pixbuf at-spi2-core ])}"
-          --prefix LD_LIBRARY_PATH : "${lib.getOutput "out" libayatana-appindicator}/lib"
-        )
-      '';
-    }))
-
-    # --- Sécurité & mots de passe ---
-    authenticator
 
     # --- Outils système ---
     wget
+    gdu # espace disque par répertoire
     wl-clipboard
     fwupd
     playerctl
@@ -283,7 +320,6 @@ console.keyMap = "cf";
     adwaita-icon-theme
     fuzzel
     swaylock
-    nautilus
     xwayland-satellite
     fastfetch
     fetch
@@ -302,9 +338,14 @@ console.keyMap = "cf";
     ripgrep       # Essentiel pour la recherche de texte (Telescope)
     unzip
     curl
+    typstwriter
+    typst
 
     # --- Conteneurs ---
     podman-compose
+
+    # --- Flatpak ---
+    bazaar
 
     # --- Développement : langages & runtimes ---
     python3
@@ -325,7 +366,6 @@ console.keyMap = "cf";
     intelephense
 
     # --- Bases de données ---
-    dbeaver-bin
     pgcli
 
     # --- Autres ---

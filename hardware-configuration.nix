@@ -26,8 +26,6 @@
     device = "/dev/disk/by-uuid/aea64bff-e40d-4f81-9033-a8d84819c241";
   };
 
-  boot.initrd.systemd.enable = true;
-
   # Votre partition de démarrage (Boot)
   fileSystems."/boot" =
     { device = "/dev/disk/by-uuid/5886-2F30";
